@@ -1,0 +1,621 @@
+---
+slug: 'spec-driven-development-with-openspec'
+title: 'Level Up Software Development in Enterprises and Organizations with Spec-Driven Development (SDD)'
+date: 2026-12-09 10:00:00 +0100
+authors: [reda]
+tags: [sdd, openspec, ai, software engineering, collaboration]
+id: sddwos
+---
+
+![](/img/blog/sdd-openspec.svg)
+
+# Level Up Software Development in Enterprises and Organizations with Spec-Driven Development (SDD)
+
+December 9, 2026 · 14 min read
+
+AI coding assistants changed how fast we write code. They did not change how fast we agree on **what** code to write.
+
+Most of us know the pattern. You open a chat, type "add a booking feature", and two minutes later you have 400 lines of code. It looks good. Then you notice it lets the same user book three boxes, it never expires anything, and the "release" endpoint deletes the booking history your PM needed for reporting. The assistant did exactly what you asked. You just never said what you wanted.
+
+**Spec-Driven Development (SDD)** is a response to this. Before anyone (human or AI) writes code, the team writes down the intended behaviour in a short, structured spec. The spec is reviewed, versioned and kept in the repository. The code is then generated, or written, **from** that spec.
+
+In this article we will:
+
+1. Look at what SDD is and why it is coming back now.
+2. Briefly compare the main tools: **OpenSpec**, **GitHub Spec Kit**, **BMAD Method** and **Kiro**.
+3. Build a small **shared locker booking app** step by step with OpenSpec.
+4. See how a whole team (PM, designer, architect, developer, DevOps) can collaborate on the same spec files.
+
+---
+
+## What Is Spec-Driven Development?
+
+The idea is not new. If you have read my earlier posts on [behaviour testing](/blog/introduction-to-software-functional-and-behaviour-testing) or the [4+1 architecture model](/blog/software-architecture-the-4-plus-1-model), you will recognise it: describe behaviour first, then implement it.
+
+What is new is **who reads the spec**. In classic projects a spec was a Word document that people read once and then forgot. In SDD the spec is also the **prompt**. It is the context an AI assistant loads before touching your code, and the checklist it uses to verify its own work.
+
+```mermaid
+flowchart TB
+    subgraph Vibe["Vibe coding: intent lives in a chat"]
+        direction LR
+        P1["Prompt in chat"] --> C1["Generated code"] --> F1["Fix by chatting"]
+        F1 -. "repeat" .-> C1
+    end
+    subgraph SDD["Spec-driven: intent lives in the repo"]
+        direction LR
+        S["Spec in repo"] --> R["Team review"] --> C2["Code from spec"] --> V["Verify against spec"]
+        V --> A["Living documentation"]
+    end
+    Vibe ~~~ SDD
+```
+
+With vibe coding, intent lives in a chat history that disappears when the session ends. With SDD, intent lives in Markdown files next to the code, and it survives:
+
+- **New sessions.** The next AI session reads the same spec, not a summary of a lost conversation.
+- **New teammates.** A new developer reads `openspec/specs/` to learn what the system does.
+- **Code review.** Reviewers compare the code with an agreed spec, not with their own guess of the intent.
+
+> A good spec is not long. It is precise. It says what the system **shall** do, and it gives concrete scenarios that prove it.
+
+---
+
+## The SDD Tool Landscape
+
+Several frameworks appeared in 2025 and 2026 to bring structure to AI-assisted development. They share the same core idea but differ a lot in weight.
+
+| Tool | What it is | Best for |
+|------|------------|----------|
+| **OpenSpec** | A lightweight CLI plus AI-assistant skills. Specs and changes live in an `openspec/` folder. Each change is a folder with a proposal, delta specs, design and tasks. | Existing (brownfield) codebases, small to medium teams, iterating fast. |
+| **GitHub Spec Kit** | A toolkit with a fixed phase flow: constitution → specify → plan → tasks → implement. Produces a lot of detailed Markdown. | Greenfield projects where you want strict phase gates. |
+| **BMAD Method** | A multi-agent framework. It simulates an agile team with AI personas (analyst, PM, architect, scrum master, developer, QA) that hand documents to each other. | Large initiatives where you want AI to play every role, from PRD to stories. |
+| **Kiro** | An AWS IDE with built-in spec mode (requirements, design, tasks). | Teams happy to work inside one IDE. |
+
+Why do so many tools exist? Because they make different trade-offs:
+
+- **Spec Kit** and **BMAD** bet on **completeness**. You get thorough documents, but you pay with ceremony and lots of text to review.
+- **Kiro** bets on **integration**. Smooth, but tied to one editor.
+- **OpenSpec** bets on **lightness and change tracking**. It does not try to model your whole team. It focuses on one question: *what is changing in the behaviour of the system, and is it done?*
+
+For a team that already has a codebase and simply wants its AI assistant to stop guessing, OpenSpec is the easiest to adopt. That is the one we will use.
+
+---
+
+## How OpenSpec Thinks
+
+OpenSpec separates two things:
+
+- **Specs** (`openspec/specs/`): the **current truth**. What the system does today, organised by capability.
+- **Changes** (`openspec/changes/`): **proposals** to change that truth. Each change carries *delta specs*: only the requirements that are added, modified or removed.
+
+When a change is finished, its deltas are merged into the main specs, and the change folder moves to an archive. Your specs always describe the system as it is, and the archive tells you how it got there.
+
+```mermaid
+flowchart LR
+    E["Explore (optional)"] --> P["Propose"]
+    P --> RV{"Team review"}
+    RV -- "changes requested" --> P
+    RV -- "approved" --> AP["Apply tasks"]
+    AP --> AR["Archive"]
+    AR --> S[("openspec/specs")]
+    S -. "context for next change" .-> E
+```
+
+The folder layout looks like this:
+
+```text
+openspec/
+├── config.yaml                  # project context and rules for the AI
+├── specs/                       # current truth, one folder per capability
+│   └── <capability>/spec.md
+└── changes/
+    ├── <change-name>/           # work in progress
+    │   ├── proposal.md          # why and what
+    │   ├── specs/               # delta specs (ADDED / MODIFIED / REMOVED)
+    │   ├── design.md            # how (technical decisions)
+    │   └── tasks.md             # implementation checklist
+    └── archive/
+        └── 2026-12-09-<change-name>/
+```
+
+A spec is plain Markdown with a few conventions: requirements use **SHALL**, and each requirement has at least one **scenario** written as **WHEN / THEN**. No new language to learn.
+
+---
+
+## Hands-On: A Shared Locker Booking App
+
+Let's make it concrete. Imagine a co-working space with a wall of 12 lockers ("boxes"). Members should be able to:
+
+1. **Book a box** when they arrive.
+2. **Get a code** to open their box.
+3. **Release the box** when they leave.
+
+We will use Node.js with TypeScript, Express and SQLite, but the stack does not really matter here. The focus is the spec.
+
+```mermaid
+sequenceDiagram
+    actor M as Member
+    participant API as Locker API
+    participant DB as SQLite
+    participant L as Locker hardware
+
+    M->>API: POST /bookings
+    API->>DB: find free box, create booking
+    API-->>M: 201 { bookingId, boxNumber: 7 }
+    M->>API: POST /bookings/{id}/code
+    API->>DB: store hashed one-time code (10 min)
+    API-->>M: 200 { code: "481923" }
+    M->>L: types 481923 on keypad
+    L->>API: POST /boxes/7/unlock { code }
+    API-->>L: 200 open
+    M->>API: DELETE /bookings/{id}
+    API->>DB: free box, invalidate codes
+    API-->>M: 204
+```
+
+### Step 1: Install and initialise
+
+OpenSpec needs a recent Node.js (22.20+ for the npm package). Install it once, then initialise the project:
+
+```bash
+npm install -g @fission-ai/openspec@latest
+
+mkdir locker-app && cd locker-app
+git init
+openspec init
+```
+
+`openspec init` asks which AI tools you use (Claude Code, Cursor, Codex, Copilot...) and installs OpenSpec **skills** for them, for example under `.claude/skills/`. It also offers to create `openspec/config.yaml`.
+
+> **Note on command names.** OpenSpec 2.0 uses skills named `/openspec-propose`, `/openspec-apply-change`, and so on. If you are on 1.x you will see `/opsx:propose`, `/opsx:apply` and `/opsx:archive` instead. The workflow is the same.
+
+### Step 2: Give the project its context
+
+`config.yaml` is the most underrated file in OpenSpec. Its `context` is injected into every artifact the AI generates, and its `rules` add constraints per artifact type. This is where the team writes down decisions **once**, instead of repeating them in every prompt.
+
+```yaml title="openspec/config.yaml"
+schema: spec-driven
+
+context: |
+  Product: shared locker booking for a co-working space (12 boxes).
+  Users are authenticated members (JWT from the existing member portal).
+  Stack: Node.js 22, TypeScript, Express, SQLite (better-sqlite3), Vitest.
+  Lockers have a keypad that calls our API to validate codes.
+  Language for user-facing messages: English and French.
+
+rules:
+  proposal:
+    - State the user problem in one or two sentences
+    - List what is explicitly out of scope
+  specs:
+    - Every requirement has at least one error scenario
+    - Never expose secrets or codes in logs
+  design:
+    - Include a sequence diagram for any new flow
+    - Mention database migrations and rollback
+  tasks:
+    - Each task is small enough for one commit
+    - Tests come before implementation
+```
+
+Notice that several roles already contributed here: the architect chose the stack, the PM framed the product, DevOps added the logging rule. We will come back to that.
+
+### Step 3: Propose the first change
+
+Now we ask the assistant to propose a change. In Claude Code (or any supported tool):
+
+```text
+/openspec-propose add-box-booking
+
+Members can book one free box, get a one-time code to open it,
+and release it when they leave. One active booking per member.
+```
+
+OpenSpec creates a change folder and generates the four planning artifacts:
+
+```text
+openspec/changes/add-box-booking/
+├── proposal.md
+├── specs/
+│   ├── box-booking/spec.md
+│   └── access-code/spec.md
+├── design.md
+└── tasks.md
+```
+
+Let's look at each file. **This is where you should spend your time.** Reading and correcting a 2-page spec is much cheaper than reading and correcting 800 lines of generated code.
+
+#### proposal.md: the why
+
+```markdown title="openspec/changes/add-box-booking/proposal.md"
+## Why
+Members currently ask the front desk for a physical key, which creates
+queues in the morning and lost keys every month.
+
+## What Changes
+- Members can book one free box from the app.
+- Members can request a one-time code to open their box.
+- Members can release their box.
+- Locker keypads validate codes through the API.
+
+## Out of Scope
+- Booking in advance (reservations for a future time).
+- Box sizes. All 12 boxes are identical.
+- Payments.
+
+## Impact
+- New capabilities: `box-booking`, `access-code`
+- New tables: `boxes`, `bookings`, `access_codes`
+```
+
+#### Delta specs: the what
+
+This is the heart of SDD. Each requirement is a testable statement, and each scenario is a test waiting to be written.
+
+```markdown title="openspec/changes/add-box-booking/specs/box-booking/spec.md"
+## ADDED Requirements
+
+### Requirement: Book a box
+The system SHALL assign a free box to an authenticated member
+who has no active booking.
+
+#### Scenario: A box is free
+- **WHEN** a member with no active booking requests a box
+- **AND** at least one box is free
+- **THEN** the system assigns the lowest-numbered free box
+- **AND** returns the booking id and the box number
+
+#### Scenario: Member already has a box
+- **WHEN** a member with an active booking requests a box
+- **THEN** the system rejects the request with error `ALREADY_BOOKED`
+- **AND** returns the number of the box they already hold
+
+#### Scenario: All boxes are taken
+- **WHEN** a member requests a box
+- **AND** no box is free
+- **THEN** the system rejects the request with error `LOCKER_FULL`
+
+### Requirement: Release a box
+The system SHALL let a member release the box they hold, making it
+free for others and invalidating all its codes.
+
+#### Scenario: Member releases their box
+- **WHEN** a member releases their active booking
+- **THEN** the box becomes free
+- **AND** every unused code for that booking stops working
+- **AND** the booking is kept in history with a release time
+
+#### Scenario: Member tries to release someone else's box
+- **WHEN** a member releases a booking they do not own
+- **THEN** the system rejects the request with error `NOT_OWNER`
+```
+
+```markdown title="openspec/changes/add-box-booking/specs/access-code/spec.md"
+## ADDED Requirements
+
+### Requirement: Generate an opening code
+The system SHALL generate a 6-digit one-time code for the owner
+of an active booking. A code SHALL expire after 10 minutes.
+
+#### Scenario: Owner requests a code
+- **WHEN** the owner of an active booking requests a code
+- **THEN** the system returns a new 6-digit code
+- **AND** any previous unused code for that booking is invalidated
+
+#### Scenario: Booking was released
+- **WHEN** a member requests a code for a released booking
+- **THEN** the system rejects the request with error `BOOKING_NOT_ACTIVE`
+
+### Requirement: Validate a code at the locker
+The system SHALL open a box only when the keypad sends a valid,
+unexpired, unused code for that exact box.
+
+#### Scenario: Valid code
+- **WHEN** the keypad of box 7 sends a valid code for box 7
+- **THEN** the system answers `open`
+- **AND** marks the code as used
+
+#### Scenario: Expired or reused code
+- **WHEN** the keypad sends a code that is expired or already used
+- **THEN** the system answers `denied`
+
+#### Scenario: Too many wrong attempts
+- **WHEN** a keypad sends 5 wrong codes within 5 minutes
+- **THEN** the system locks that keypad for 5 minutes
+```
+
+Look at what the spec forced us to decide: *which* box gets assigned, what happens to codes on release, whether history is kept, and brute-force protection. Without a spec, the AI would have made these decisions silently. Some of them would have been wrong.
+
+#### design.md: the how
+
+The design is short and technical. It is the architect's territory.
+
+````markdown title="openspec/changes/add-box-booking/design.md"
+## Data Model
+- `boxes(id, number UNIQUE)`, seeded with 1..12
+- `bookings(id, box_id, member_id, booked_at, released_at NULL)`
+  - partial unique index on `(member_id) WHERE released_at IS NULL`
+  - partial unique index on `(box_id) WHERE released_at IS NULL`
+- `access_codes(id, booking_id, code_hash, expires_at, used_at NULL)`
+
+## Decisions
+- **Concurrency**: two members booking at the same time are handled
+  by the partial unique index on `box_id`, not by application locks.
+  On conflict we retry with the next free box (max 3 attempts).
+- **Codes**: stored as SHA-256 hashes, never in plain text, never logged.
+- **Keypad auth**: keypads call the API with a per-device API key.
+
+## API
+| Method | Path                     | Capability   |
+|--------|--------------------------|--------------|
+| POST   | /bookings                | box-booking  |
+| DELETE | /bookings/:id            | box-booking  |
+| POST   | /bookings/:id/code       | access-code  |
+| POST   | /boxes/:number/unlock    | access-code  |
+
+## Migration and Rollback
+Single migration `001_lockers.sql`. Rollback drops the three tables;
+no existing data is affected.
+````
+
+#### tasks.md: the plan
+
+```markdown title="openspec/changes/add-box-booking/tasks.md"
+## 1. Database
+- [ ] 1.1 Write migration 001_lockers.sql with tables and partial indexes
+- [ ] 1.2 Seed 12 boxes
+
+## 2. Booking
+- [ ] 2.1 Tests for "Book a box" scenarios (free, already booked, full)
+- [ ] 2.2 Implement POST /bookings with retry on index conflict
+- [ ] 2.3 Tests for "Release a box" scenarios
+- [ ] 2.4 Implement DELETE /bookings/:id
+
+## 3. Access codes
+- [ ] 3.1 Tests for code generation and expiry
+- [ ] 3.2 Implement POST /bookings/:id/code (hashed storage)
+- [ ] 3.3 Tests for unlock: valid, expired, reused, brute force
+- [ ] 3.4 Implement POST /boxes/:number/unlock with keypad API key
+
+## 4. Ops
+- [ ] 4.1 Add log redaction for `code` fields
+- [ ] 4.2 Add metric: boxes_in_use
+```
+
+Each task maps back to a scenario. Each scenario maps back to a requirement. That traceability is what makes AI-generated code reviewable.
+
+### Step 4: Review before you build
+
+At this point **no code exists**. The change folder is opened as a pull request, and the team reviews Markdown, not TypeScript. If something is wrong, update the artifacts directly, or ask the assistant:
+
+```text
+/openspec-update add-box-booking - codes should expire after 5 minutes, not 10
+```
+
+You can check what is ready at any time:
+
+```bash
+openspec status --change add-box-booking
+```
+
+### Step 5: Apply
+
+Once the spec PR is approved, implementation is almost mechanical. Start a **fresh** AI session (the spec is the context, so you do not need the planning chat), then:
+
+```text
+/openspec-apply-change add-box-booking
+```
+
+The assistant works through `tasks.md`, writing the tests from the scenarios first and then the code, and checks tasks off as it goes:
+
+```markdown
+## 2. Booking
+- [x] 2.1 Tests for "Book a box" scenarios (free, already booked, full)
+- [x] 2.2 Implement POST /bookings with retry on index conflict
+- [ ] 2.3 Tests for "Release a box" scenarios
+```
+
+Because the scenarios are explicit, the generated tests are easy to read and match the spec almost line by line:
+
+```ts title="test/booking.test.ts"
+describe('Requirement: Book a box', () => {
+  it('assigns the lowest-numbered free box', async () => {
+    await bookAs('alice');                       // takes box 1
+    const res = await bookAs('bob');
+    expect(res.status).toBe(201);
+    expect(res.body.boxNumber).toBe(2);
+  });
+
+  it('rejects a member who already has a box', async () => {
+    await bookAs('alice');
+    const res = await bookAs('alice');
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: 'ALREADY_BOOKED', boxNumber: 1 });
+  });
+
+  it('rejects when the locker is full', async () => {
+    await fillAllBoxes();
+    const res = await bookAs('zoe');
+    expect(res.body.error).toBe('LOCKER_FULL');
+  });
+});
+```
+
+The code review now has a clear question: *does this code satisfy these scenarios, and nothing more?*
+
+### Step 6: Archive
+
+When all tasks are done and the code is merged:
+
+```text
+/openspec-archive-change add-box-booking
+```
+
+OpenSpec merges the delta specs into `openspec/specs/box-booking/spec.md` and `openspec/specs/access-code/spec.md`, and moves the change to `openspec/changes/archive/2026-12-09-add-box-booking/`. The `ADDED` headers disappear: the requirements are now simply *the way the system works*.
+
+### Step 7: Evolve the system with a second change
+
+Three weeks later the front desk complains: people forget to release their box, and the locker is full by 10am. The PM proposes a change:
+
+```text
+/openspec-propose add-booking-expiry
+
+Bookings should end automatically at 20:00 so boxes are free every morning.
+```
+
+This time the delta spec **modifies** an existing requirement instead of adding one:
+
+```markdown title="openspec/changes/add-booking-expiry/specs/box-booking/spec.md"
+## ADDED Requirements
+
+### Requirement: Automatic release
+The system SHALL release every active booking at 20:00 local time.
+
+#### Scenario: Member forgets to release
+- **WHEN** a booking is still active at 20:00
+- **THEN** the system releases it
+- **AND** the member is notified that the box was released
+
+## MODIFIED Requirements
+
+### Requirement: Book a box
+The system SHALL assign a free box to an authenticated member
+who has no active booking, between 07:00 and 19:30.
+
+#### Scenario: Booking outside opening hours
+- **WHEN** a member requests a box after 19:30
+- **THEN** the system rejects the request with error `LOCKER_CLOSED`
+```
+
+In the pull request, the diff is small and readable. Everyone can see exactly which behaviour changes, without reading any code. This is OpenSpec's biggest strength on real (brownfield) projects: **changes are first-class**, not just features.
+
+```mermaid
+gitGraph
+    commit id: "init openspec"
+    branch spec/add-box-booking
+    commit id: "proposal + specs"
+    commit id: "review fixes"
+    checkout main
+    merge spec/add-box-booking id: "spec approved"
+    branch feat/add-box-booking
+    commit id: "apply: tasks 1-2"
+    commit id: "apply: tasks 3-4"
+    checkout main
+    merge feat/add-box-booking id: "archive change"
+    branch spec/add-booking-expiry
+    commit id: "MODIFIED Book a box"
+```
+
+---
+
+## How a Team Collaborates on OpenSpec Files
+
+So far it looks like a developer workflow. In practice, the biggest benefit of OpenSpec is that **the whole team works on the same Markdown files**, in Git, through pull requests. Each role owns a different part.
+
+```mermaid
+flowchart TB
+    PM["PM<br/>proposal.md"]
+    DS["Designer<br/>scenarios"]
+    AR["Architect<br/>design.md, config.yaml"]
+    DO["DevOps<br/>non-functional reqs"]
+
+    PM --> C[("openspec/changes/add-box-booking")]
+    DS --> C
+    AR --> C
+    DO --> C
+    C --> DV["Developer<br/>tasks.md + code"]
+    DV --> S[("openspec/specs")]
+```
+
+### Product Manager: owns the *why*
+
+The PM starts most changes, often with `/openspec-explore` to think through an idea, then `/openspec-propose`. They own `proposal.md`: the problem, the scope and, very importantly, the **out of scope** list. In review, the PM checks the scenarios as acceptance criteria. "Is `LOCKER_FULL` really what we want, or should members join a waiting list?" is a question that costs nothing at spec time and a sprint after release.
+
+### Designer: owns the *experience* inside scenarios
+
+Designers rarely edit code, but scenarios are plain English, and every scenario is a UI state. The designer reviews the spec and adds what is missing:
+
+```markdown
+#### Scenario: Code is about to expire
+- **WHEN** a code has less than 60 seconds left
+- **THEN** the app shows a countdown and a "Get new code" button
+```
+
+They also check error codes like `ALREADY_BOOKED` and make sure each one has a clear message ("You already have box 7"). A designer reviewing the spec PR prevents the classic "the backend returns an error we never designed a screen for".
+
+### Architect: owns the *how* and the guardrails
+
+The architect owns `design.md` for significant changes and, more importantly, `config.yaml`. The `context` and `rules` sections are architecture decisions written in a form the AI follows on **every** change: stack, patterns, "tests come before implementation", "include a migration rollback". It is like an Architecture Decision Record that is actually enforced.
+
+### Developer: owns the *plan* and the implementation
+
+The developer refines `tasks.md` (splitting big tasks, adding the missing test), runs `/openspec-apply-change`, and reviews what the AI produces. If implementation reveals that the spec was wrong (it happens), the developer **updates the spec first**, then the code. The rule is simple: code and spec must never disagree on `main`.
+
+### DevOps: owns the *non-functional* requirements
+
+Non-functional requirements are often forgotten because nobody writes them down. In OpenSpec they are just requirements:
+
+```markdown
+### Requirement: Code confidentiality
+The system SHALL never write opening codes to logs or traces.
+
+#### Scenario: Debug logging enabled
+- **WHEN** debug logging is enabled
+- **AND** a code is generated
+- **THEN** the log line shows `code: [REDACTED]`
+```
+
+DevOps also reviews the deployment and migration part of `design.md` and adds ops tasks (metrics, alerts) to `tasks.md`.
+
+### Making it work in Git
+
+A few practical conventions make this collaboration smooth:
+
+- **Two pull requests per change.** One for the spec (everyone reviews), one for the code (developers review). Small teams can merge them into a single PR, as long as the spec is reviewed first.
+- **CODEOWNERS for spec files.** Let GitHub request the right reviewers automatically:
+
+```text title=".github/CODEOWNERS"
+openspec/config.yaml              @org/architects
+openspec/changes/**/proposal.md   @org/product
+openspec/changes/**/design.md     @org/architects
+openspec/changes/**/specs/        @org/product @org/design
+openspec/changes/**/tasks.md      @org/developers
+```
+
+- **Commit the OpenSpec skills** (`.claude/skills/`, etc.) so everyone uses the same version, and run `openspec update` after upgrading.
+- **One change, one folder, one owner.** Parallel changes on different capabilities do not conflict, because each lives in its own folder until it is archived.
+
+| Role | Main file | Typical question in review |
+|------|-----------|----------------------------|
+| PM | `proposal.md` | Is this the right problem and the right scope? |
+| Designer | `specs/**` scenarios | Does every state and error have a designed experience? |
+| Architect | `design.md`, `config.yaml` | Is this consistent with our system and rules? |
+| Developer | `tasks.md`, code | Is the plan realistic? Does the code match the scenarios? |
+| DevOps | `specs/**`, `design.md` | Is it observable, secure and deployable? |
+
+---
+
+## Tips and Pitfalls
+
+- **Keep specs about behaviour.** "The system SHALL use Redis" belongs in `design.md`, not in a requirement.
+- **Write the error scenarios.** The happy path is the part the AI gets right anyway. The value is in `LOCKER_FULL`, `NOT_OWNER`, expired codes.
+- **Small changes.** A change you cannot review in 15 minutes is too big. Split it.
+- **Clear the context before applying.** A fresh session that reads only the spec gives more predictable results than a long planning chat.
+- **Don't spec everything up front.** Start by speccing the capability you are about to change. Your `openspec/specs/` folder will grow naturally with each archived change.
+
+---
+
+## Conclusion
+
+Spec-Driven Development is not about writing more documentation. It is about moving the important conversation (*what should the system do?*) to the moment where it is cheapest: before code exists, in a format both humans and AI can read.
+
+OpenSpec makes that practical with very little ceremony. Specs describe the current truth, changes describe what is moving, and the whole team (PM, designer, architect, developer and DevOps) reviews the same small Markdown files in the same pull requests. Spec Kit, BMAD and Kiro are good options when you want more structure or a more integrated environment. For most teams with an existing codebase, OpenSpec is the simplest way to stop vibe coding and start building on purpose.
+
+In our locker example, writing the spec took about 20 minutes. It surfaced the concurrency problem, the code security rules and the "forgotten box" problem before any code was written. That is a good trade.
+
+### Resources
+
+- [OpenSpec on GitHub](https://github.com/Fission-AI/OpenSpec)
+- [OpenSpec workflow (OPSX) documentation](https://github.com/Fission-AI/OpenSpec/blob/main/docs/opsx.md)
+- [GitHub Spec Kit](https://github.com/github/spec-kit)
+- [BMAD Method](https://github.com/bmad-code-org/BMAD-METHOD)
+- [Kiro](https://kiro.dev)

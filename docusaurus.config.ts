@@ -115,6 +115,10 @@ const config: Config = {
     },
     mermaid: {
       theme: { light: "neutral", dark: "forest" },
+      options: {
+        // HTML labels (foreignObject) render empty on this site; use plain SVG text
+        flowchart: { htmlLabels: false },
+      },
     },
   } satisfies Preset.ThemeConfig,
 
